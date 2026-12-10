@@ -201,10 +201,13 @@ sudo corpnet-proton restart
 the guard on, and puts the company routes back. `off` stops the connection and
 turns the guard off. `save` keeps a copy of the running profile at once.
 
-The ProtonVPN app deletes its NetworkManager profile when the tunnel goes down.
-So the script copies the profile to `/etc/corpnet/proton-profile.nmconnection`
-while the tunnel is up, and `on` puts that copy back with a new uuid. If no copy
-exists yet, connect once in the ProtonVPN app on the machine, then run:
+The ProtonVPN app deletes its NetworkManager profile when the tunnel goes down,
+and it keeps the profile in memory only, so no file exists to copy. `save` builds
+the profile from the running tunnel instead: the WireGuard key, peer and endpoint
+come from the device, the address and DNS come from NetworkManager. It stores the
+result in `/etc/corpnet/proton-profile.nmconnection`, and `on` puts that back with
+a new uuid. If no copy exists yet, connect once in the ProtonVPN app on the
+machine, then run:
 
 ```bash
 sudo corpnet-proton save

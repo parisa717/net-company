@@ -2,8 +2,9 @@
 # corpnet-proton - start and stop ProtonVPN from a remote shell.
 #
 # The ProtonVPN app makes a NetworkManager connection. When that connection goes
-# down the app deletes it, so this script keeps a copy of the profile in
-# /etc/corpnet/proton-profile.nmconnection and puts it back when needed.
+# down the app deletes it, and it writes no profile file, so this script builds a
+# profile from the live tunnel into /etc/corpnet/proton-profile.nmconnection and
+# puts it back when needed.
 #
 # Usage:
 #   corpnet-proton status            show ProtonVPN, profile, guard, SSH, routes
@@ -83,10 +84,46 @@ set_guard() {
   esac
 }
 
+# The ProtonVPN app keeps its profile in memory only and writes no file, so a
+# copy of the file cannot work. Build a profile from the live tunnel instead:
+# the WireGuard keys come from the running device, the rest from NetworkManager.
+write_profile() {
+  local dev="$1" conn="$2" uuid iface priv fwmark pub ep aips ka mtu addr dns tmp
+  uuid=$(nmcli -g connection.uuid connection show "$conn" 2>/dev/null)
+  iface=$(nmcli -g connection.interface-name connection show "$conn" 2>/dev/null)
+  fwmark=$(nmcli -g wireguard.fwmark connection show "$conn" 2>/dev/null)
+  mtu=$(nmcli -g wireguard.mtu connection show "$conn" 2>/dev/null)
+  addr=$(nmcli -g ipv4.addresses connection show "$conn" 2>/dev/null)
+  dns=$(nmcli -g ipv4.dns connection show "$conn" 2>/dev/null)
+  [ -n "$uuid" ] && [ -n "$dev" ] || return 1
+  # One line per interface and per peer, space separated values.
+  priv=$(wg show "$dev" dump 2>/dev/null | awk 'NR==1{print $1}')
+  read -r pub _ ep aips _ _ _ ka < <(wg show "$dev" dump 2>/dev/null | awk 'NR==2')
+  [ -n "$priv" ] && [ -n "$pub" ] && [ -n "$ep" ] || return 1
+  mkdir -p "$(dirname "$PROFILE_COPY")"
+  tmp=$(mktemp) || return 1
+  {
+    printf '[connection]\nid=%s\nuuid=%s\ntype=wireguard\ninterface-name=%s\nautoconnect=false\n\n' \
+      "$CLONE_NAME" "$uuid" "${iface:-proton0}"
+    printf '[wireguard]\nprivate-key=%s\npeer-routes=yes\n' "$priv"
+    case "$fwmark" in '' | -- | 0 | 0x0) ;; *) printf 'fwmark=%s\n' "$fwmark" ;; esac
+    case "$mtu" in '' | -- | 0) printf 'mtu=1420\n' ;; *) printf 'mtu=%s\n' "$mtu" ;; esac
+    printf '\n[wireguard-peer.%s]\nendpoint=%s\n' "$pub" "$ep"
+    [ "$aips" != "(none)" ] && printf 'allowed-ips=%s\n' "$aips"
+    case "$ka" in '' | 0 | off) ;; *) printf 'persistent-keepalive=%s\n' "$ka" ;; esac
+    printf '\n[ipv4]\nmethod=manual\n'
+    [ -n "$addr" ] && printf 'addresses=%s\n' "$addr"
+    [ -n "$dns" ] && printf '\ndns=%s\ndns-search=~\ndns-priority=-1500\nignore-auto-dns=yes\n' "$dns"
+    printf '\n[ipv6]\nmethod=disabled\n'
+  } >"$tmp" || return 1
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$PROFILE_COPY"
+}
+
 # Copy the profile of the running connection. The app deletes its own file on
 # disconnect, so this copy is the only way back without the GUI.
 save_profile() {
-  local conn uuid f
+  local conn uuid dev f
   conn=$(find_conn)
   [ -n "$conn" ] || return 1
   uuid=$(nmcli -g connection.uuid connection show "$conn" 2>/dev/null)
@@ -98,7 +135,9 @@ save_profile() {
       install -m 0600 "$f" "$PROFILE_COPY" && return 0
     fi
   done
-  return 1
+  dev=$(conn_dev "$conn")
+  [ -n "$dev" ] && [ "$dev" != "--" ] || return 1
+  write_profile "$dev" "$conn"
 }
 
 # Install the saved copy with a new uuid and our own name, then reload.
