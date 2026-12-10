@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Company Net - one switch that keeps the company network reachable over a VPN."""
 
+import os
 import subprocess
 import threading
 import urllib.parse
@@ -12,6 +13,8 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 HELPER = "/usr/local/libexec/corpnet-helper"
 PKEXEC = "/usr/bin/pkexec"
+# The GNOME proxy settings from before the app changed them.
+SNAPSHOT = os.path.expanduser("~/.config/corpnet/gnome-proxy.snapshot")
 
 
 def gset(schema, key, value):
@@ -44,6 +47,43 @@ def gnome_proxy_on(url, routes):
 
 def gnome_proxy_off():
     gset("org.gnome.system.proxy", "mode", "none")
+
+
+def save_gnome_proxy():
+    """Store the current GNOME proxy settings. Do nothing if one is stored already."""
+    if os.path.exists(SNAPSHOT):
+        return True
+    try:
+        out = subprocess.run(
+            ["gsettings", "list-recursively", "org.gnome.system.proxy"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if out.returncode != 0 or not out.stdout.strip():
+        return False
+    os.makedirs(os.path.dirname(SNAPSHOT), exist_ok=True)
+    handle = os.open(SNAPSHOT, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w") as saved:
+        saved.write(out.stdout)
+    return True
+
+
+def restore_gnome_proxy():
+    """Put back the settings saved before the switch was turned on."""
+    if not os.path.exists(SNAPSHOT):
+        return False
+    with open(SNAPSHOT, encoding="utf-8") as saved:
+        lines = saved.readlines()
+    for line in lines:
+        parts = line.rstrip("\n").split(" ", 2)
+        if len(parts) != 3:
+            continue
+        gset(parts[0], parts[1], parts[2])
+    os.remove(SNAPSHOT)
+    return True
 
 
 def read_status():
@@ -186,15 +226,19 @@ class Window(Gtk.Window):
         if error:
             self.result.set_text("Not changed: %s" % error.splitlines()[-1])
         elif want:
-            if self.proxy_url and gnome_proxy_on(self.proxy_url, self.routes):
+            if self.proxy_url and save_gnome_proxy() and gnome_proxy_on(
+                self.proxy_url, self.routes
+            ):
                 self.result.set_text("Company routes are on. Proxy set for desktop apps.")
             elif self.proxy_url:
                 self.result.set_text("Company routes are on. Proxy URL is not valid.")
             else:
                 self.result.set_text("Company routes are on. No proxy configured.")
         else:
-            gnome_proxy_off()
-            self.result.set_text("Company routes are off. Proxy is off.")
+            if restore_gnome_proxy():
+                self.result.set_text("Company routes are off. Your own proxy is back.")
+            else:
+                self.result.set_text("Company routes are off.")
         self.refresh()
         return False
 

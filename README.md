@@ -143,6 +143,11 @@ places:
 - The GNOME proxy settings for desktop apps, set by the app when you turn the
   switch on.
 
+Before the app changes the GNOME settings it saves them to
+`~/.config/corpnet/gnome-proxy.snapshot`. When you turn the switch off, it puts
+your own proxy back and removes the file. A proxy that you set yourself is never
+lost.
+
 `no_proxy` always contains `localhost`, `127.0.0.1`, `::1` and every subnet from
 `ROUTES`. Add domains with `NO_PROXY_EXTRA`:
 
@@ -201,6 +206,7 @@ journalctl -u corpnet.service -n 20
 | Wrong subnets | Edit `ROUTES` in `/etc/corpnet/corpnet.conf` |
 | Proxy is not used in a terminal | Open a new terminal, or run `. /etc/profile.d/99-corpnet-proxy.sh` |
 | `Proxy URL is not valid` | Use the full form `scheme://host:port` in `PROXY` |
+| Your own proxy is back after the switch is off | Expected: the app restores `~/.config/corpnet/gnome-proxy.snapshot` |
 
 ## Limits
 

@@ -123,6 +123,10 @@ HTTP و HTTPS و SOCKS4 و SOCKS5 قبول است. کلید برنامه پرو�
   (`http_proxy` و `https_proxy` و `all_proxy` و `no_proxy`)
 - تنظیم پروکسی گنوم برای برنامه‌های گرافیکی
 
+قبل از تغییر، تنظیم‌های گنوم در `~/.config/corpnet/gnome-proxy.snapshot` ذخیره می‌شوند.
+وقتی کلید را خاموش کنی، پروکسی خودت برمی‌گردد و فایل پاک می‌شود. پروکسی خودت هیچ‌وقت
+پاک نمی‌شود.
+
 `no_proxy` همیشه `localhost` و `127.0.0.1` و `::1` و همه سابنت‌های `ROUTES` را دارد.
 برای دامنه‌های داخلی از `NO_PROXY_EXTRA` استفاده کن:
 
@@ -154,6 +158,7 @@ sudo corpnet-helper reapply  # فقط اگر کلید روشن است اعمال
 | سابنت‌ها اشتباه است | `ROUTES` را در `/etc/corpnet/corpnet.conf` عوض کن |
 | پروکسی در ترمینال اعمال نمی‌شود | ترمینال تازه باز کن، یا `. /etc/profile.d/99-corpnet-proxy.sh` را بزن |
 | پیام `Proxy URL is not valid` | `PROXY` را به شکل کامل `scheme://host:port` بنویس |
+| بعد از خاموش کردن، پروکسی خودت برگشته | درست است: اپ فایل `~/.config/corpnet/gnome-proxy.snapshot` را برمی‌گرداند |
 
 ## محدودیت‌ها
 
