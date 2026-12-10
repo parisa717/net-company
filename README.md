@@ -256,6 +256,27 @@ Notes for SSH:
 - If the ProtonVPN killswitch stays on while the tunnel is down, outside traffic
   can stop. `status` shows `killswitch=`.
 
+### Reach it from outside
+
+Tailscale gives the machine a second address that works from any network, so SSH
+needs no port forward. Install it once on the machine:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --accept-dns=false --hostname=hp-corpnet
+```
+
+Open the link it prints and sign in. Then install Tailscale on the other computer
+and sign in with the same account. From there:
+
+```bash
+ssh <user>@hp-corpnet
+```
+
+Use the `100.x.y.z` address from `tailscale ip -4` if the name does not resolve.
+Tailscale keeps working while ProtonVPN is up. A ProtonVPN killswitch that stays
+on while the tunnel is down can block Tailscale too.
+
 ## Automatic re-apply
 
 The VPN builds a new routing table on every reconnect, so the company routes
