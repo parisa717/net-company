@@ -19,10 +19,26 @@ other traffic    ->  VPN       ->  internet
 
 ## Requirements
 
-- Linux with NetworkManager and systemd (tested on Ubuntu 24.04, GNOME)
-- Python 3 with PyGObject and GTK 3 (`python3-gi`, installed by default on Ubuntu)
+- Linux with NetworkManager and systemd
+- Python 3 with PyGObject and GTK 3
 - `pkexec` (polkit) for the administrator approval dialog
+- `ip` (iproute) and `restorecon` (optional, Fedora only)
 - A VPN that uses policy routing, as WireGuard and ProtonVPN do
+
+Ubuntu or Debian:
+
+```bash
+sudo apt install python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
+```
+
+Fedora:
+
+```bash
+sudo dnf install python3-gobject gtk3 polkit iproute
+```
+
+Ubuntu and Fedora both use NetworkManager, systemd and polkit, so the app works
+the same way on both. Tested on Ubuntu 24.04 only.
 
 ## Install
 
@@ -39,7 +55,9 @@ This installs:
 | Config | `/etc/corpnet/corpnet.conf` |
 | Menu entry | `/usr/share/applications/corpnet.desktop` |
 
-A later install keeps an existing `/etc/corpnet/corpnet.conf`.
+A later install keeps an existing `/etc/corpnet/corpnet.conf`. On Fedora the
+installer also relabels the two files with `restorecon`, so SELinux lets the GUI
+run the helper.
 
 ## Run
 
