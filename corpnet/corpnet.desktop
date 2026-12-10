@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Company Net
+Comment=Switch company network routes over a VPN tunnel
+Exec=/usr/local/bin/corpnet-gui
+Icon=network-vpn
+Terminal=false
+Categories=Network;Utility;

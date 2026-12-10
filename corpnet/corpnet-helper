@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# corpnet-helper - keep the company network reachable while a full-tunnel VPN is on.
+#
+# A full-tunnel VPN (ProtonVPN, WireGuard, OpenVPN) puts a default route in its own
+# policy-routing table. That catches company traffic too. This helper adds explicit
+# routes for the company subnets into the VPN table, so those subnets go out the LAN.
+#
+# Usage: corpnet-helper on|off|status|test
+# Exit: 0 ok, 1 error, 2 no VPN tunnel found, 3 needs root
+
+set -u
+
+CONF="${CORPNET_CONF:-/etc/corpnet/corpnet.conf}"
+# shellcheck disable=SC1090
+[[ -r "$CONF" ]] && . "$CONF"
+ROUTES="${ROUTES:-172.16.0.0/12 192.168.0.0/16}"
+TEST_IP="${TEST_IP:-172.16.110.26}"
+
+# LAN gateway and device from the main routing table.
+lan_gw() {
+  local line
+  while read -r line; do
+    case "$line" in
+    "default via "*)
+      # shellcheck disable=SC2086
+      set -- $line
+      printf '%s %s\n' "$3" "$5"
+      return 0
+      ;;
+    esac
+  done < <(ip -4 route show default 2>/dev/null)
+  return 1
+}
+
+# Device of the default route inside a routing table.
+table_dev() {
+  local table=$1 line
+  while read -r line; do
+    case "$line" in
+    "default "*)
+      # shellcheck disable=SC2086
+      set -- $line
+      while [ $# -gt 1 ]; do
+        if [ "$1" = dev ]; then
+          printf '%s\n' "$2"
+          return 0
+        fi
+        shift
+      done
+      ;;
+    esac
+  done < <(ip -4 route show table "$table" 2>/dev/null)
+  return 1
+}
+
+# Every policy-routing table that has a default route on a device other than the LAN.
+# Prints "table device" lines.
+tunnel_tables() {
+  local lan t dev
+  lan=$(lan_gw | cut -d' ' -f2)
+  ip -4 rule show |
+    sed -n 's/.*lookup \([0-9][0-9]*\)$/\1/p' |
+    sort -un |
+    while read -r t; do
+      case "$t" in 0 | 253 | 254 | 255) continue ;; esac
+      dev=$(table_dev "$t")
+      if [ -n "$dev" ] && [ "$dev" != "${lan:-}" ]; then
+        printf '%s %s\n' "$t" "$dev"
+      fi
+    done
+}
+
+route_present() {
+  ip -4 route show table "$1" 2>/dev/null | grep -q "^$2 "
+}
+
+do_on() {
+  local gw gwdev tables t dev r
+  read -r gw gwdev <<<"$(lan_gw)"
+  if [ -z "${gw:-}" ] || [ -z "${gwdev:-}" ]; then
+    echo "error=no LAN gateway in the main routing table" >&2
+    return 1
+  fi
+  tables=$(tunnel_tables)
+  if [ -z "$tables" ]; then
+    echo "error=no VPN tunnel found. Turn the VPN on first." >&2
+    return 2
+  fi
+  for t in $(echo "$tables" | cut -d' ' -f1); do
+    for r in $ROUTES; do
+      ip -4 route replace "$r" via "$gw" dev "$gwdev" table "$t" ||
+        { echo "error=cannot add $r in table $t" >&2; return 1; }
+    done
+  done
+  return 0
+}
+
+do_off() {
+  local t r
+  for t in $(tunnel_tables | cut -d' ' -f1); do
+    for r in $ROUTES; do
+      route_present "$t" "$r" && ip -4 route del "$r" table "$t" 2>/dev/null
+    done
+  done
+  return 0
+}
+
+do_status() {
+  local tables t dev n total=0 missing="" lan
+  lan=$(lan_gw | tr ' ' '/')
+  tables=$(tunnel_tables)
+  if [ -z "$tables" ]; then
+    echo "state=none"
+    echo "lan=$lan"
+    echo "tables="
+    echo "routes=$ROUTES"
+    return 0
+  fi
+  for t in $(echo "$tables" | cut -d' ' -f1); do
+    for r in $ROUTES; do
+      total=$((total + 1))
+      route_present "$t" "$r" || missing="$missing $r/$t"
+    done
+  done
+  n=$((total - $(echo $missing | wc -w)))
+  if [ "$n" -eq 0 ]; then
+    echo "state=off"
+  elif [ -z "${missing// /}" ]; then
+    echo "state=on"
+  else
+    echo "state=partial"
+  fi
+  echo "lan=$lan"
+  echo "tables=$(echo "$tables" | tr ' ' ':' | tr -s ':')"
+  echo "routes=$ROUTES"
+  echo "missing=$(echo $missing)"
+}
+
+do_test() {
+  local out line
+  out=$(ip -4 route get "$TEST_IP" 2>&1 | head -1)
+  echo "target=$TEST_IP"
+  echo "route=$out"
+  if echo "$out" | grep -q " dev $(lan_gw | cut -d' ' -f2) "; then
+    echo "result=company network is used"
+  else
+    echo "result=traffic goes through the VPN tunnel"
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    code=$(curl -sk -m 4 -o /dev/null -w '%{http_code}' "https://$TEST_IP/" 2>/dev/null)
+    echo "connect=${code:-fail}"
+  fi
+}
+
+case "${1:-status}" in
+on | off)
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "error=this action needs administrator rights" >&2
+    exit 3
+  fi
+  if [ "$1" = on ]; then do_on; else do_off; fi
+  rc=$?
+  [ $rc -eq 0 ] && do_status
+  exit $rc
+  ;;
+status)
+  do_status
+  ;;
+test)
+  do_test
+  ;;
+*)
+  echo "usage: corpnet-helper on|off|status|test" >&2
+  exit 1
+  ;;
+esac
