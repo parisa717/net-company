@@ -160,10 +160,23 @@ sudo corpnet-helper reapply  # فقط اگر کلید روشن است اعمال
 
 ```bash
 ssh you@192.168.128.81
+corpnet-proton verify
 corpnet-proton status
 sudo corpnet-proton on
 sudo corpnet-proton off
 sudo corpnet-proton restart
+```
+
+`verify` به root نیاز ندارد و یک سوال را جواب می‌دهد: تونل بالاست و شبکه شرکت
+هست یا نه. جواب سالم این‌طور است:
+
+```
+vpn=up conn=corpnet-proton dev=proton0
+public_ip=185.100.235.153
+company_ip=172.16.110.26 ping=yes via_lan=192.168.128.1
+company=reachable
+internet=yes
+result=ok: tunnel up and company network there
 ```
 
 `on` اتصال را بالا می‌آورد، تا ۲۵ ثانیه صبر می‌کند تا تونل بیاید، نگهبان را روشن

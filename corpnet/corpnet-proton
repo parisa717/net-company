@@ -10,6 +10,7 @@
 #   corpnet-proton status            show ProtonVPN, profile, guard, SSH, routes
 #   sudo corpnet-proton on|off       start or stop ProtonVPN
 #   sudo corpnet-proton restart      stop, then start
+#   corpnet-proton verify            one check: tunnel up, company network there
 #   sudo corpnet-proton save         keep a copy of the running profile now
 #   sudo corpnet-proton guard on|off turn the guard on or off
 #   corpnet-proton check             used by corpnet-proton-guard.timer
@@ -249,6 +250,47 @@ do_status() {
   fi
 }
 
+# Plain answer to "is the tunnel up and is the company network there".
+do_verify() {
+  local conn dev ip gw ping_ok=no net_ok=no
+  conn=$(find_conn)
+  dev=""
+  [ -n "$conn" ] && dev=$(conn_dev "$conn")
+  if [ -n "$dev" ] && [ "$dev" != "--" ] && ip link show "$dev" >/dev/null 2>&1; then
+    echo "vpn=up conn=$conn dev=$dev"
+  else
+    echo "vpn=down"
+    conn=""
+  fi
+
+  ip=$(curl -s -m 8 https://api.ipify.org 2>/dev/null)
+  echo "public_ip=${ip:-unknown}"
+
+  gw=$(ip -4 route get "${TEST_IP:-172.16.110.26}" 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i=="via") print $(i+1)}')
+  if ping -c 2 -W 2 "${TEST_IP:-172.16.110.26}" >/dev/null 2>&1; then
+    ping_ok=yes
+  fi
+  echo "company_ip=${TEST_IP:-172.16.110.26} ping=$ping_ok via_lan=$gw"
+
+  if [ "$ping_ok" = yes ]; then
+    echo "company=reachable"
+  else
+    echo "company=no answer (the host may not answer ping)"
+  fi
+
+  if curl -s -m 8 -o /dev/null https://www.google.com 2>/dev/null; then
+    net_ok=yes
+  fi
+  echo "internet=$net_ok"
+
+  if [ -n "$conn" ] && [ "$net_ok" = yes ] && [ "$ping_ok" = yes ]; then
+    echo "result=ok: tunnel up and company network there"
+    return 0
+  fi
+  echo "result=problem: check the lines above"
+  return 1
+}
+
 do_check() {
   local conn
   [ -f "$GUARD" ] || exit 0
@@ -275,6 +317,9 @@ status)
 check)
   [ "$(id -u)" -eq 0 ] || exit 3
   do_check
+  ;;
+verify)
+  do_verify
   ;;
 save)
   need_root "save"
@@ -322,7 +367,7 @@ guard)
   esac
   ;;
 *)
-  echo "usage: corpnet-proton status|on|off|restart|toggle|save|guard on|off|check" >&2
+  echo "usage: corpnet-proton status|verify|on|off|restart|toggle|save|guard on|off|check" >&2
   exit 1
   ;;
 esac

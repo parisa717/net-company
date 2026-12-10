@@ -191,10 +191,23 @@ app makes a NetworkManager connection, and the script finds it by name.
 
 ```bash
 ssh you@192.168.128.81
+corpnet-proton verify
 corpnet-proton status
 sudo corpnet-proton on
 sudo corpnet-proton off
 sudo corpnet-proton restart
+```
+
+`verify` needs no root and answers one question: is the tunnel up and is the
+company network there. A good answer looks like this:
+
+```
+vpn=up conn=corpnet-proton dev=proton0
+public_ip=185.100.235.153
+company_ip=172.16.110.26 ping=yes via_lan=192.168.128.1
+company=reachable
+internet=yes
+result=ok: tunnel up and company network there
 ```
 
 `on` starts the connection, waits up to 25 seconds for the tunnel device, turns
