@@ -3,6 +3,7 @@
 
 import subprocess
 import threading
+import urllib.parse
 
 import gi
 
@@ -11,6 +12,38 @@ from gi.repository import GLib, Gtk  # noqa: E402
 
 HELPER = "/usr/local/libexec/corpnet-helper"
 PKEXEC = "/usr/bin/pkexec"
+
+
+def gset(schema, key, value):
+    subprocess.run(["gsettings", "set", schema, key, value], capture_output=True,
+                   text=True, timeout=15, check=False)
+
+
+def gnome_proxy_on(url, routes):
+    """Put the proxy into the GNOME settings for the current user."""
+    parsed = urllib.parse.urlparse(url)
+    host, port = parsed.hostname or "", parsed.port or 0
+    if not host or not port:
+        return False
+    if parsed.scheme.startswith("socks"):
+        gset("org.gnome.system.proxy", "mode", "manual")
+        gset("org.gnome.system.proxy.socks", "host", host)
+        gset("org.gnome.system.proxy.socks", "port", str(port))
+        gset("org.gnome.system.proxy.http", "host", "")
+        gset("org.gnome.system.proxy.https", "host", "")
+    else:
+        gset("org.gnome.system.proxy", "mode", "manual")
+        for part in ("http", "https"):
+            gset("org.gnome.system.proxy." + part, "host", host)
+            gset("org.gnome.system.proxy." + part, "port", str(port))
+        gset("org.gnome.system.proxy.socks", "host", "")
+    ignore = ["localhost", "127.0.0.1"] + [r for r in routes if r]
+    gset("org.gnome.system.proxy", "ignore-hosts", str(ignore))
+    return True
+
+
+def gnome_proxy_off():
+    gset("org.gnome.system.proxy", "mode", "none")
 
 
 def read_status():
@@ -74,6 +107,9 @@ class Window(Gtk.Window):
         test_row.pack_start(self.result, True, True, 0)
 
         self.busy = False
+        self.routes = []
+        self.proxy_url = ""
+        self.proxy_state = "none"
         self.refresh()
 
     # -- state -------------------------------------------------------------
@@ -81,6 +117,14 @@ class Window(Gtk.Window):
     def refresh(self):
         data = read_status()
         state = data.get("state", "error")
+        self.routes = [r for r in data.get("routes", "").split() if r]
+        self.proxy_url = data.get("proxy_url", "")
+        self.proxy_state = data.get("proxy", "none")
+        proxy_line = ""
+        if self.proxy_url:
+            proxy_line = "\nProxy: %s (%s)" % (self.proxy_url, self.proxy_state)
+        else:
+            proxy_line = "\nProxy: not set in /etc/corpnet/corpnet.conf"
         self.switch.handler_block_by_func(self.on_switch)
         self.switch.set_active(state in ("on", "partial"))
         self.switch.handler_unblock_by_func(self.on_switch)
@@ -89,6 +133,7 @@ class Window(Gtk.Window):
             self.switch.set_sensitive(False)
             self.info.set_text(
                 "No VPN tunnel is on. The company network already works without this switch."
+                + proxy_line
             )
         elif state == "error":
             self.switch.set_sensitive(False)
@@ -101,6 +146,7 @@ class Window(Gtk.Window):
                 data.get("lan", "-"),
                 data.get("routes", "-"),
             )
+            text += proxy_line
             if state == "partial":
                 text += "\nMissing: %s" % data.get("missing", "")
             self.info.set_text(text)
@@ -134,10 +180,21 @@ class Window(Gtk.Window):
 
     def done(self, want, error):
         self.set_busy(False, "")
+        data = read_status()
+        self.routes = [r for r in data.get("routes", "").split() if r]
+        self.proxy_url = data.get("proxy_url", "")
         if error:
             self.result.set_text("Not changed: %s" % error.splitlines()[-1])
+        elif want:
+            if self.proxy_url and gnome_proxy_on(self.proxy_url, self.routes):
+                self.result.set_text("Company routes are on. Proxy set for desktop apps.")
+            elif self.proxy_url:
+                self.result.set_text("Company routes are on. Proxy URL is not valid.")
+            else:
+                self.result.set_text("Company routes are on. No proxy configured.")
         else:
-            self.result.set_text("Company routes are %s." % ("on" if want else "off"))
+            gnome_proxy_off()
+            self.result.set_text("Company routes are off. Proxy is off.")
         self.refresh()
         return False
 

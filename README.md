@@ -120,9 +120,38 @@ Edit `/etc/corpnet/corpnet.conf`:
 ```
 ROUTES="172.16.0.0/12 192.168.0.0/16"   # company subnets
 TEST_IP="172.16.110.26"                 # address used by Test
+PROXY=""                                # optional, see below
+NO_PROXY_EXTRA=""                       # extra names that skip the proxy
 ```
 
 Do not add `10.0.0.0/8` when the VPN itself uses 10.x addresses.
+
+## Proxy
+
+Leave `PROXY` empty if you do not use a proxy. To use one, put the full URL:
+
+```
+PROXY="http://192.168.128.10:8080"
+PROXY="socks5://127.0.0.1:1080"
+```
+
+HTTP, HTTPS, SOCKS4 and SOCKS5 are accepted. The switch applies the proxy in two
+places:
+
+- `/etc/profile.d/99-corpnet-proxy.sh` sets `http_proxy`, `https_proxy`,
+  `all_proxy` and `no_proxy` for new shells.
+- The GNOME proxy settings for desktop apps, set by the app when you turn the
+  switch on.
+
+`no_proxy` always contains `localhost`, `127.0.0.1`, `::1` and every subnet from
+`ROUTES`. Add domains with `NO_PROXY_EXTRA`:
+
+```
+NO_PROXY_EXTRA=".corp.local,.intra"
+```
+
+Shells that were open before the change keep the old environment. Open a new
+terminal, or run `. /etc/profile.d/99-corpnet-proxy.sh`.
 
 ## Command line
 
@@ -170,6 +199,8 @@ journalctl -u corpnet.service -n 20
 | Test says `traffic goes through the VPN tunnel` | Run `sudo corpnet-helper reapply` and look at the message |
 | Company network dies after reconnect | `systemctl list-timers corpnet.timer` and `journalctl -u corpnet.service -n 20` |
 | Wrong subnets | Edit `ROUTES` in `/etc/corpnet/corpnet.conf` |
+| Proxy is not used in a terminal | Open a new terminal, or run `. /etc/profile.d/99-corpnet-proxy.sh` |
+| `Proxy URL is not valid` | Use the full form `scheme://host:port` in `PROXY` |
 
 ## Limits
 
@@ -177,4 +208,5 @@ journalctl -u corpnet.service -n 20
   number.
 - A reconnect can leave the company network down for up to 60 seconds when the
   NetworkManager event does not fire.
-- HTTP and SOCKS proxy settings are not handled by this app.
+- The proxy file only reaches new shells. Already open terminals keep their
+  old environment.

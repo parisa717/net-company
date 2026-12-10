@@ -102,9 +102,36 @@ sudo systemctl daemon-reload
 ```
 ROUTES="172.16.0.0/12 192.168.0.0/16"   # سابنت‌های شرکت
 TEST_IP="172.16.110.26"                 # آدرسی که دکمه Test چک می‌کند
+PROXY=""                                # اختیاری، پایین را ببین
+NO_PROXY_EXTRA=""                       # نام‌هایی که از پروکسی رد شوند
 ```
 
 اگر VPN خودش از آدرس‌های `10.x` استفاده می‌کند، `10.0.0.0/8` را اضافه نکن.
+
+## پروکسی
+
+اگر پروکسی نداری، `PROXY` را خالی بگذار. اگر داری، آدرس کامل را بنویس:
+
+```
+PROXY="http://192.168.128.10:8080"
+PROXY="socks5://127.0.0.1:1080"
+```
+
+HTTP و HTTPS و SOCKS4 و SOCKS5 قبول است. کلید برنامه پروکسی را در دو جا اعمال می‌کند:
+
+- فایل `/etc/profile.d/99-corpnet-proxy.sh` برای ترمینال‌های جدید
+  (`http_proxy` و `https_proxy` و `all_proxy` و `no_proxy`)
+- تنظیم پروکسی گنوم برای برنامه‌های گرافیکی
+
+`no_proxy` همیشه `localhost` و `127.0.0.1` و `::1` و همه سابنت‌های `ROUTES` را دارد.
+برای دامنه‌های داخلی از `NO_PROXY_EXTRA` استفاده کن:
+
+```
+NO_PROXY_EXTRA=".corp.local,.intra"
+```
+
+ترمینالی که از قبل باز بود، محیط قبلی را نگه می‌دارد. یک ترمینال تازه باز کن یا
+دستور `. /etc/profile.d/99-corpnet-proxy.sh` را بزن.
 
 ## خط فرمان
 
@@ -125,8 +152,10 @@ sudo corpnet-helper reapply  # فقط اگر کلید روشن است اعمال
 | Test می‌گوید `traffic goes through the VPN tunnel` | `sudo corpnet-helper reapply` بزن و پیام را ببین |
 | شبکه شرکت بعد از قطع و وصل قطع است | `systemctl list-timers corpnet.timer` و `journalctl -u corpnet.service -n 20` |
 | سابنت‌ها اشتباه است | `ROUTES` را در `/etc/corpnet/corpnet.conf` عوض کن |
+| پروکسی در ترمینال اعمال نمی‌شود | ترمینال تازه باز کن، یا `. /etc/profile.d/99-corpnet-proxy.sh` را بزن |
+| پیام `Proxy URL is not valid` | `PROXY` را به شکل کامل `scheme://host:port` بنویس |
 
 ## محدودیت‌ها
 
-- تنظیم پروکسی HTTP یا SOCKS در این اپ نیست.
+- فایل پروکسی فقط روی ترمینال‌های تازه اثر دارد. ترمینال باز، محیط قبلی را نگه می‌دارد.
 - اگر رویداد NetworkManager نیاید، حداکثر ۶۰ ثانیه طول می‌کشد تا تایمر مسیرها را برگرداند.

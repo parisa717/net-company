@@ -17,6 +17,9 @@ FLAG="$STATE_DIR/enabled"
 [[ -r "$CONF" ]] && . "$CONF"
 ROUTES="${ROUTES:-172.16.0.0/12 192.168.0.0/16}"
 TEST_IP="${TEST_IP:-172.16.110.26}"
+PROXY="${PROXY:-}"
+NO_PROXY_EXTRA="${NO_PROXY_EXTRA:-}"
+PROXY_FILE="${CORPNET_PROXY_FILE:-/etc/profile.d/99-corpnet-proxy.sh}"
 
 # LAN gateway and device from the main routing table.
 lan_gw() {
@@ -72,6 +75,67 @@ tunnel_tables() {
     done
 }
 
+# Accepts http://host:port or socks5://host:port and the like.
+valid_proxy() {
+  printf '%s\n' "$1" |
+    grep -Eq '^((http|https|socks4|socks5|socks5h)://)(\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+):[0-9]{1,5}$'
+}
+
+# Local addresses and the company subnets must not go through the proxy.
+no_proxy_list() {
+  local list="localhost,127.0.0.1,::1" r
+  for r in $ROUTES; do
+    list="$list,$r"
+  done
+  if [ -n "$NO_PROXY_EXTRA" ]; then
+    list="$list,$NO_PROXY_EXTRA"
+  fi
+  printf '%s\n' "$list"
+}
+
+proxy_on() {
+  [ -n "$PROXY" ] || return 0
+  if ! valid_proxy "$PROXY"; then
+    echo "error=bad PROXY in $CONF: $PROXY" >&2
+    return 1
+  fi
+  local npl
+  npl=$(no_proxy_list)
+  mkdir -p "$(dirname "$PROXY_FILE")"
+  {
+    echo "# Managed by corpnet-helper. Do not edit, changes are overwritten."
+    echo "export http_proxy=\"$PROXY\""
+    echo "export https_proxy=\"$PROXY\""
+    echo "export ftp_proxy=\"$PROXY\""
+    echo "export all_proxy=\"$PROXY\""
+    echo "export HTTP_PROXY=\"$PROXY\""
+    echo "export HTTPS_PROXY=\"$PROXY\""
+    echo "export ALL_PROXY=\"$PROXY\""
+    echo "export no_proxy=\"$npl\""
+    echo "export NO_PROXY=\"$npl\""
+  } >"$PROXY_FILE.new" || return 1
+  chmod 0644 "$PROXY_FILE.new"
+  mv "$PROXY_FILE.new" "$PROXY_FILE"
+}
+
+proxy_off() {
+  rm -f "$PROXY_FILE" "$PROXY_FILE.new"
+  return 0
+}
+
+# none = no PROXY in the config, on = file matches, off = file missing, stale = old URL
+proxy_state() {
+  if [ -z "$PROXY" ]; then
+    echo none
+  elif [ ! -f "$PROXY_FILE" ]; then
+    echo off
+  elif grep -qF "export http_proxy=\"$PROXY\"" "$PROXY_FILE" 2>/dev/null; then
+    echo on
+  else
+    echo stale
+  fi
+}
+
 route_present() {
   ip -4 route show table "$1" 2>/dev/null | grep -q "^$2 "
 }
@@ -94,6 +158,7 @@ do_on() {
         { echo "error=cannot add $r in table $t" >&2; return 1; }
     done
   done
+  proxy_on || return 1
   return 0
 }
 
@@ -104,6 +169,7 @@ do_off() {
       route_present "$t" "$r" && ip -4 route del "$r" table "$t" 2>/dev/null
     done
   done
+  proxy_off
   return 0
 }
 
@@ -116,6 +182,8 @@ do_status() {
     echo "lan=$lan"
     echo "tables="
     echo "routes=$ROUTES"
+    echo "proxy=$(proxy_state)"
+    echo "proxy_url=$PROXY"
     return 0
   fi
   for t in $(echo "$tables" | cut -d' ' -f1); do
@@ -136,6 +204,8 @@ do_status() {
   echo "tables=$(echo "$tables" | tr ' ' ':' | tr -s ':')"
   echo "routes=$ROUTES"
   echo "missing=$(echo $missing)"
+  echo "proxy=$(proxy_state)"
+  echo "proxy_url=$PROXY"
 }
 
 do_test() {
@@ -181,6 +251,7 @@ reapply)
     exit 3
   fi
   [ -f "$FLAG" ] || exit 0
+  proxy_on >/dev/null 2>&1
   do_on >/dev/null 2>&1
   rc=$?
   case $rc in
