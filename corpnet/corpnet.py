@@ -15,6 +15,17 @@ HELPER = "/usr/local/libexec/corpnet-helper"
 PKEXEC = "/usr/bin/pkexec"
 # The GNOME proxy settings from before the app changed them.
 SNAPSHOT = os.path.expanduser("~/.config/corpnet/gnome-proxy.snapshot")
+# The URL the app did set, to tell our proxy from the user's own.
+APPLIED = os.path.expanduser("~/.config/corpnet/gnome-proxy.applied")
+
+
+def gget(schema, key):
+    try:
+        out = subprocess.run(["gsettings", "get", schema, key], capture_output=True,
+                             text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip().strip("'")
 
 
 def gset(schema, key, value):
@@ -71,9 +82,34 @@ def save_gnome_proxy():
     return True
 
 
+def app_proxy_is_still_set():
+    """True when the desktop proxy is still the one this app applied."""
+    if not os.path.exists(APPLIED):
+        return True
+    with open(APPLIED, encoding="utf-8") as applied:
+        url = applied.readline().strip()
+    if not url:
+        return True
+    parsed = urllib.parse.urlparse(url)
+    part = "socks" if parsed.scheme.startswith("socks") else "http"
+    return (gget("org.gnome.system.proxy.%s" % part, "host") == (parsed.hostname or "") and
+            gget("org.gnome.system.proxy.%s" % part, "port") == str(parsed.port or ""))
+
+
 def restore_gnome_proxy():
-    """Put back the settings saved before the switch was turned on."""
+    """Put back the settings saved before the switch was turned on.
+
+    If the user changed the proxy after the app did, keep the new value and drop
+    the old snapshot.
+    """
     if not os.path.exists(SNAPSHOT):
+        if os.path.exists(APPLIED):
+            os.remove(APPLIED)
+        return False
+    if not app_proxy_is_still_set():
+        os.remove(SNAPSHOT)
+        if os.path.exists(APPLIED):
+            os.remove(APPLIED)
         return False
     with open(SNAPSHOT, encoding="utf-8") as saved:
         lines = saved.readlines()
@@ -83,6 +119,8 @@ def restore_gnome_proxy():
             continue
         gset(parts[0], parts[1], parts[2])
     os.remove(SNAPSHOT)
+    if os.path.exists(APPLIED):
+        os.remove(APPLIED)
     return True
 
 
@@ -218,6 +256,12 @@ class Window(Gtk.Window):
             error = str(exc)
         GLib.idle_add(self.done, want, error)
 
+    def save_applied(self):
+        os.makedirs(os.path.dirname(APPLIED), exist_ok=True)
+        handle = os.open(APPLIED, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w") as applied:
+            applied.write(self.proxy_url + "\n")
+
     def done(self, want, error):
         self.set_busy(False, "")
         data = read_status()
@@ -229,16 +273,18 @@ class Window(Gtk.Window):
             if self.proxy_url and save_gnome_proxy() and gnome_proxy_on(
                 self.proxy_url, self.routes
             ):
+                self.save_applied()
                 self.result.set_text("Company routes are on. Proxy set for desktop apps.")
             elif self.proxy_url:
                 self.result.set_text("Company routes are on. Proxy URL is not valid.")
             else:
                 self.result.set_text("Company routes are on. No proxy configured.")
         else:
-            if restore_gnome_proxy():
-                self.result.set_text("Company routes are off. Your own proxy is back.")
+            restore_gnome_proxy()
+            if os.path.exists(SNAPSHOT):
+                self.result.set_text("Company routes are off. Proxy snapshot kept.")
             else:
-                self.result.set_text("Company routes are off.")
+                self.result.set_text("Company routes are off. Your own proxy is back.")
         self.refresh()
         return False
 

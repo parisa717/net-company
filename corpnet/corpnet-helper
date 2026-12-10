@@ -123,6 +123,95 @@ proxy_off() {
   return 0
 }
 
+# --- give the user's own GNOME proxy back -----------------------------------
+
+# Run gsettings inside the desktop session of a user.
+gs_user() {
+  local u=$1 uid
+  shift
+  uid=$(id -u "$u" 2>/dev/null) || return 1
+  runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    XDG_RUNTIME_DIR="/run/user/$uid" gsettings "$@" 2>/dev/null
+}
+
+gs_clean() {
+  printf '%s' "$1" | tr -d "'"
+}
+
+# The desktop user: the caller of pkexec or sudo, else the snapshot owner.
+desktop_user() {
+  local uid="" f
+  if [ -n "${PKEXEC_UID:-}" ]; then
+    uid=$PKEXEC_UID
+  elif [ -n "${SUDO_UID:-}" ]; then
+    uid=$SUDO_UID
+  fi
+  if [ -n "$uid" ] && [ "$uid" != 0 ]; then
+    getent passwd "$uid" | cut -d: -f1
+    return 0
+  fi
+  for f in /home/*/.config/corpnet/gnome-proxy.snapshot; do
+    [ -f "$f" ] || continue
+    stat -c %U "$f" 2>/dev/null
+    return 0
+  done
+  return 1
+}
+
+# Put the saved settings back, but only while the desktop still has our proxy.
+# An old snapshot must not overwrite what the user set later.
+proxy_restore() {
+  local u=$1 home snap applied url host port part cur_host cur_port line
+  local schema key value
+  [ -n "$u" ] || return 0
+  home=$(getent passwd "$u" | cut -d: -f6)
+  [ -n "$home" ] || return 0
+  snap="$home/.config/corpnet/gnome-proxy.snapshot"
+  applied="$home/.config/corpnet/gnome-proxy.applied"
+
+  if [ ! -f "$snap" ]; then
+    rm -f "$applied"
+    return 0
+  fi
+
+  url=""
+  [ -f "$applied" ] && url=$(head -1 "$applied")
+  [ -n "$url" ] || url=$PROXY
+  if [ -z "$url" ]; then
+    return 0
+  fi
+
+  host=${url#*://}
+  host=${host%%/*}
+  port=${host##*:}
+  host=${host%:*}
+  host=${host#[}
+  host=${host%]}
+  case "$url" in
+  socks*) part=socks ;;
+  *) part=http ;;
+  esac
+
+  cur_host=$(gs_clean "$(gs_user "$u" get "org.gnome.system.proxy.$part" host)")
+  cur_port=$(gs_clean "$(gs_user "$u" get "org.gnome.system.proxy.$part" port)")
+
+  if [ "$cur_host" = "$host" ] && [ "$cur_port" = "$port" ]; then
+    while IFS= read -r line; do
+      schema=${line%% *}
+      line=${line#* }
+      key=${line%% *}
+      value=${line#* }
+      gs_user "$u" set "$schema" "$key" "$value"
+    done <"$snap"
+    rm -f "$snap"
+  else
+    # Stale snapshot: the desktop has a newer proxy, so keep it and drop the file.
+    rm -f "$snap"
+  fi
+  rm -f "$applied"
+  return 0
+}
+
 # none = no PROXY in the config, on = file matches, off = file missing, stale = old URL
 proxy_state() {
   if [ -z "$PROXY" ]; then
@@ -241,6 +330,8 @@ on | off)
     do_off
     rc=$?
     rm -f "$FLAG"
+    # Same as the app switch: give the user's own GNOME proxy back.
+    proxy_restore "$(desktop_user)"
   fi
   [ $rc -eq 0 ] && do_status
   exit $rc

@@ -145,8 +145,11 @@ places:
 
 Before the app changes the GNOME settings it saves them to
 `~/.config/corpnet/gnome-proxy.snapshot`. When you turn the switch off, it puts
-your own proxy back and removes the file. A proxy that you set yourself is never
-lost.
+your own proxy back and removes the file. `sudo corpnet-helper off` does the same.
+A proxy that you set yourself is never lost.
+
+If the desktop proxy is no longer the one the app set, the app keeps your new
+value and only deletes the old snapshot file.
 
 `no_proxy` always contains `localhost`, `127.0.0.1`, `::1` and every subnet from
 `ROUTES`. Add domains with `NO_PROXY_EXTRA`:
