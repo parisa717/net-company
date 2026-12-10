@@ -17,6 +17,28 @@ company subnets  ->  LAN card  ->  company network
 other traffic    ->  VPN       ->  internet
 ```
 
+## Quick start
+
+Debian and Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
+sudo bash corpnet/install.sh
+corpnet-gui
+```
+
+Fedora:
+
+```bash
+sudo dnf install -y python3-gobject gtk3 polkit iproute
+sudo bash corpnet/install.sh
+corpnet-gui
+```
+
+Then turn the switch on. The company network stays up after every VPN reconnect.
+Persian guide: [README.fa.md](README.fa.md).
+
 ## Requirements
 
 - Linux with NetworkManager and systemd
