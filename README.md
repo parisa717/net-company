@@ -3,6 +3,8 @@
 A small desktop app for Linux with one switch. It keeps the company network
 reachable while a full-tunnel VPN is on.
 
+Persian guide: [README.fa.md](README.fa.md)
+
 ## The problem
 
 A full-tunnel VPN (ProtonVPN, WireGuard, OpenVPN) adds a default route in its own
@@ -17,58 +19,50 @@ company subnets  ->  LAN card  ->  company network
 other traffic    ->  VPN       ->  internet
 ```
 
-## Quick start
-
-Debian and Ubuntu:
-
-```bash
-sudo apt update
-sudo apt install -y python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
-sudo bash corpnet/install.sh
-corpnet-gui
-```
-
-Fedora:
-
-```bash
-sudo dnf install -y python3-gobject gtk3 polkit iproute
-sudo bash corpnet/install.sh
-corpnet-gui
-```
-
-Then turn the switch on. The company network stays up after every VPN reconnect.
-Persian guide: [README.fa.md](README.fa.md).
-
 ## Requirements
 
 - Linux with NetworkManager and systemd
 - Python 3 with PyGObject and GTK 3
 - `pkexec` (polkit) for the administrator approval dialog
-- `ip` (iproute) and `restorecon` (optional, Fedora only)
+- `ip` (iproute)
 - A VPN that uses policy routing, as WireGuard and ProtonVPN do
-
-Ubuntu or Debian:
-
-```bash
-sudo apt install python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
-```
-
-Fedora:
-
-```bash
-sudo dnf install python3-gobject gtk3 polkit iproute
-```
 
 Ubuntu and Fedora both use NetworkManager, systemd and polkit, so the app works
 the same way on both. Tested on Ubuntu 24.04 only.
 
 ## Install
 
+### 1. Get the code
+
+```bash
+git clone https://github.com/parisa717/net-company.git
+cd net-company
+```
+
+No git? On the GitHub page press **Code** then **Download ZIP**, and unzip it.
+
+### 2. Install the packages
+
+Debian and Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
+```
+
+Fedora:
+
+```bash
+sudo dnf install -y python3-gobject gtk3 polkit iproute
+```
+
+### 3. Run the installer
+
 ```bash
 sudo bash corpnet/install.sh
 ```
 
-This installs:
+It installs:
 
 | File | Path |
 | --- | --- |
@@ -83,43 +77,47 @@ A later install keeps an existing `/etc/corpnet/corpnet.conf`. On Fedora the
 installer also relabels the two files with `restorecon`, so SELinux lets the GUI
 run the helper.
 
-## Run
+## Use
 
-Open **Company Net** from the application menu, or:
+1. Connect the VPN first.
+2. Open **Company Net** from the application menu, or run `corpnet-gui`.
+3. Turn the switch on. The system asks for the administrator password.
+4. Press **Test company network**. A working setup shows `company network is used`
+   and an HTTP code.
+
+The switch stays on after you close the window. It saves your wish, so the routes
+come back after every VPN reconnect.
+
+Turn the switch off when you do not need the company network. Then all traffic
+goes back into the VPN tunnel, and nothing runs in the background.
+
+## Update
 
 ```bash
-corpnet-gui
+cd net-company
+git pull
+sudo bash corpnet/install.sh
 ```
 
-The switch turns the company routes on and off. The first change asks for the
-administrator password. The **Test company network** button shows which route an
-address uses.
+The installer keeps your `/etc/corpnet/corpnet.conf`.
 
-## Automatic re-apply
-
-The VPN builds a new routing table on every reconnect, so the company routes
-disappear. The switch remembers your wish in `/var/lib/corpnet/enabled` and two
-things put the routes back:
-
-- `/etc/NetworkManager/dispatcher.d/90-corpnet` runs on `up` and `vpn-up`
-  events. It retries for 10 seconds while the tunnel table appears.
-- `corpnet.timer` runs `corpnet.service` every 60 seconds as a safety net, for
-the case where the VPN app changes routes without a NetworkManager event.
-
-Both call `corpnet-helper reapply`. That command does nothing when the switch is
-off. Nothing runs in the background when the switch is off.
+## Uninstall
 
 ```bash
-systemctl status corpnet.timer    # check the timer
-systemctl list-timers corpnet.timer
-journalctl -u corpnet.service -n 20
+sudo systemctl disable --now corpnet.timer
+sudo rm -f /etc/systemd/system/corpnet.timer /etc/systemd/system/corpnet.service
+sudo rm -f /etc/NetworkManager/dispatcher.d/90-corpnet
+sudo rm -f /usr/local/bin/corpnet-gui /usr/local/libexec/corpnet-helper
+sudo rm -f /usr/share/applications/corpnet.desktop
+sudo rm -rf /etc/corpnet /var/lib/corpnet
+sudo systemctl daemon-reload
 ```
 
 ## Configure
 
 Edit `/etc/corpnet/corpnet.conf`:
 
-```bash
+```
 ROUTES="172.16.0.0/12 192.168.0.0/16"   # company subnets
 TEST_IP="172.16.110.26"                 # address used by Test
 ```
@@ -131,11 +129,12 @@ Do not add `10.0.0.0/8` when the VPN itself uses 10.x addresses.
 ```bash
 sudo corpnet-helper on      # add company routes
 sudo corpnet-helper off     # remove them
-corpnet-helper status       # read-only state
+corpnet-helper status       # read-only state, no password
 corpnet-helper test         # check one address
+sudo corpnet-helper reapply # apply only when the switch is on
 ```
 
-`status` prints `key=value` lines such as:
+`status` prints `key=value` lines:
 
 ```
 state=on
@@ -144,6 +143,33 @@ tables=245447468:proton0
 routes=172.16.0.0/12 192.168.0.0/16
 missing=
 ```
+
+## Automatic re-apply
+
+The VPN builds a new routing table on every reconnect, so the company routes
+disappear. The switch remembers your wish in `/var/lib/corpnet/enabled` and two
+things put the routes back:
+
+- `/etc/NetworkManager/dispatcher.d/90-corpnet` runs on `up` and `vpn-up`
+  events. It retries for 10 seconds while the tunnel table appears.
+- `corpnet.timer` runs `corpnet.service` every 60 seconds as a safety net, for
+  the case where the VPN app changes routes without a NetworkManager event.
+
+```bash
+systemctl status corpnet.timer
+systemctl list-timers corpnet.timer
+journalctl -u corpnet.service -n 20
+```
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Switch is grey and says no VPN tunnel | Connect the VPN first, then reopen the app |
+| Password window does not appear | Run `corpnet-gui` from a terminal and read the error |
+| Test says `traffic goes through the VPN tunnel` | Run `sudo corpnet-helper reapply` and look at the message |
+| Company network dies after reconnect | `systemctl list-timers corpnet.timer` and `journalctl -u corpnet.service -n 20` |
+| Wrong subnets | Edit `ROUTES` in `/etc/corpnet/corpnet.conf` |
 
 ## Limits
 

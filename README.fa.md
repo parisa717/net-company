@@ -2,39 +2,98 @@
 
 یک اپ کوچک برای لینوکس. با یک کلید، شبکه شرکت را وقتی VPN روشن است وصل نگه می‌دارد.
 
+راهنمای انگلیسی: [README.md](README.md)
+
 ## مشکل چیست
 
 VPN تمام‌تونل (مثل ProtonVPN یا WireGuard) همه ترافیک را از تونل می‌فرستد.
 سابنت‌های شرکت هم داخل تونل می‌روند و جواب نمی‌دهند. این اپ مسیر سابنت‌های شرکت را
 از کارت شبکه شرکت می‌فرستد. بقیه ترافیک روی VPN می‌ماند.
 
-## نصب — دبیان و اوبونتو
+```
+سابنت‌های شرکت  ->  کارت شبکه  ->  شبکه شرکت
+بقیه ترافیک     ->  VPN        ->  اینترنت
+```
+
+## نیازها
+
+- لینوکس با NetworkManager و systemd
+- پایتون ۳ با PyGObject و GTK 3
+- `pkexec` (polkit) برای پنجره رمز ادمین
+- دستور `ip`
+- VPN‌ای که از جدول مسیر جدا استفاده می‌کند (WireGuard و ProtonVPN این‌طورند)
+
+دبیان و فدورا هر دو NetworkManager و systemd و polkit دارند. اپ روی هر دو یکی است.
+فقط روی اوبونتو ۲۴.۰۴ تست شده.
+
+## دانلود و نصب
+
+### ۱. کد را بگیر
+
+```bash
+git clone https://github.com/parisa717/net-company.git
+cd net-company
+```
+
+اگر `git` نداری: در صفحه گیت‌هاب دکمه **Code** بعد **Download ZIP** را بزن و فایل را باز کن.
+
+### ۲. بسته‌ها را نصب کن
+
+دبیان و اوبونتو:
 
 ```bash
 sudo apt update
 sudo apt install -y python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
-sudo bash corpnet/install.sh
-corpnet-gui
 ```
 
-## نصب — فدورا
+فدورا:
 
 ```bash
 sudo dnf install -y python3-gobject gtk3 polkit iproute
-sudo bash corpnet/install.sh
-corpnet-gui
 ```
 
-بعد از نصب، **Company Net** در منوی برنامه‌ها هم هست.
+### ۳. نصب کن
 
-## استفاده
+```bash
+sudo bash corpnet/install.sh
+```
+
+بعد از نصب، **Company Net** در منوی برنامه‌ها هست.
+
+## طرز استفاده
 
 1. اول VPN را وصل کن.
-2. برنامه را باز کن.
+2. برنامه را باز کن: از منوی برنامه‌ها، یا دستور `corpnet-gui`.
 3. کلید را روشن کن. رمز ادمین پرسیده می‌شود.
-4. دکمه **Test company network** را بزن. باید بنویسد `company network is used`.
+4. دکمه **Test company network** را بزن. باید بنویسد `company network is used` و یک کد HTTP.
 
-کلید را یک بار روشن کن، کافی است. بعد از هر قطع و وصل VPN، مسیرها خودکار برمی‌گردند.
+کلید بعد از بستن پنجره هم روشن می‌ماند. خواستن تو ذخیره می‌شود و مسیرها بعد از هر
+قطع و وصل VPN خودکار برمی‌گردند.
+
+وقتی شبکه شرکت لازم نیست، کلید را خاموش کن. آن وقت همه ترافیک داخل تونل VPN می‌رود
+و هیچ چیزی در پس‌زمینه اجرا نمی‌شود.
+
+## آپدیت
+
+```bash
+cd net-company
+git pull
+sudo bash corpnet/install.sh
+```
+
+تنظیمات `/etc/corpnet/corpnet.conf` دست‌نخورده می‌ماند.
+
+## حذف
+
+```bash
+sudo systemctl disable --now corpnet.timer
+sudo rm -f /etc/systemd/system/corpnet.timer /etc/systemd/system/corpnet.service
+sudo rm -f /etc/NetworkManager/dispatcher.d/90-corpnet
+sudo rm -f /usr/local/bin/corpnet-gui /usr/local/libexec/corpnet-helper
+sudo rm -f /usr/share/applications/corpnet.desktop
+sudo rm -rf /etc/corpnet /var/lib/corpnet
+sudo systemctl daemon-reload
+```
 
 ## تنظیمات
 
@@ -50,17 +109,22 @@ TEST_IP="172.16.110.26"                 # آدرسی که دکمه Test چک م�
 ## خط فرمان
 
 ```bash
-sudo corpnet-helper on      # مسیرها را اضافه کن
-sudo corpnet-helper off     # مسیرها را بردار
-corpnet-helper status       # وضعیت (بدون رمز)
-corpnet-helper test         # یک آدرس را چک کن
+sudo corpnet-helper on       # مسیرها را اضافه کن
+sudo corpnet-helper off      # مسیرها را بردار
+corpnet-helper status        # وضعیت، بدون رمز
+corpnet-helper test          # یک آدرس را چک کن
+sudo corpnet-helper reapply  # فقط اگر کلید روشن است اعمال کن
 ```
 
-## اگر قطع شد
+## اگر کار نکرد
 
-- وضعیت را ببین: `corpnet-helper status`
-- تایمر را ببین: `systemctl list-timers corpnet.timer`
-- خطاها: `journalctl -u corpnet.service -n 20`
+| چه می‌بینی | چه کار کن |
+| --- | --- |
+| کلید خاکستری است و می‌گوید تونل نیست | اول VPN را وصل کن، بعد برنامه را باز کن |
+| پنجره رمز نمی‌آید | `corpnet-gui` را از ترمینال اجرا کن و خطا را ببین |
+| Test می‌گوید `traffic goes through the VPN tunnel` | `sudo corpnet-helper reapply` بزن و پیام را ببین |
+| شبکه شرکت بعد از قطع و وصل قطع است | `systemctl list-timers corpnet.timer` و `journalctl -u corpnet.service -n 20` |
+| سابنت‌ها اشتباه است | `ROUTES` را در `/etc/corpnet/corpnet.conf` عوض کن |
 
 ## محدودیت‌ها
 
