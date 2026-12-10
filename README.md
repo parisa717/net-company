@@ -54,6 +54,8 @@ This installs:
 | Helper | `/usr/local/libexec/corpnet-helper` |
 | Config | `/etc/corpnet/corpnet.conf` |
 | Menu entry | `/usr/share/applications/corpnet.desktop` |
+| Reconnect hook | `/etc/NetworkManager/dispatcher.d/90-corpnet` |
+| Timer | `/etc/systemd/system/corpnet.timer` |
 
 A later install keeps an existing `/etc/corpnet/corpnet.conf`. On Fedora the
 installer also relabels the two files with `restorecon`, so SELinux lets the GUI
@@ -70,6 +72,26 @@ corpnet-gui
 The switch turns the company routes on and off. The first change asks for the
 administrator password. The **Test company network** button shows which route an
 address uses.
+
+## Automatic re-apply
+
+The VPN builds a new routing table on every reconnect, so the company routes
+disappear. The switch remembers your wish in `/var/lib/corpnet/enabled` and two
+things put the routes back:
+
+- `/etc/NetworkManager/dispatcher.d/90-corpnet` runs on `up` and `vpn-up`
+  events. It retries for 10 seconds while the tunnel table appears.
+- `corpnet.timer` runs `corpnet.service` every 60 seconds as a safety net, for
+the case where the VPN app changes routes without a NetworkManager event.
+
+Both call `corpnet-helper reapply`. That command does nothing when the switch is
+off. Nothing runs in the background when the switch is off.
+
+```bash
+systemctl status corpnet.timer    # check the timer
+systemctl list-timers corpnet.timer
+journalctl -u corpnet.service -n 20
+```
 
 ## Configure
 
@@ -103,8 +125,8 @@ missing=
 
 ## Limits
 
-- The VPN rebuilds its routing table on every reconnect. Run the switch again
-  after a reconnect.
 - The helper finds the tunnel table at run time. It does not hardcode a table
   number.
+- A reconnect can leave the company network down for up to 60 seconds when the
+  NetworkManager event does not fire.
 - HTTP and SOCKS proxy settings are not handled by this app.

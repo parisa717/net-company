@@ -35,12 +35,25 @@ fi
 install -D -m 0755 "$HERE/corpnet-helper" /usr/local/libexec/corpnet-helper
 install -D -m 0755 "$HERE/corpnet.py" /usr/local/bin/corpnet-gui
 install -d -m 0755 /etc/corpnet
+install -d -m 0755 /var/lib/corpnet
 if [ -f /etc/corpnet/corpnet.conf ]; then
   echo "kept /etc/corpnet/corpnet.conf"
 else
   install -m 0644 "$HERE/corpnet.conf" /etc/corpnet/corpnet.conf
 fi
 install -D -m 0644 "$HERE/corpnet.desktop" /usr/share/applications/corpnet.desktop
+
+# Re-apply the routes after every VPN reconnect: one NetworkManager hook,
+# and a timer as a safety net.
+install -D -m 0755 "$HERE/corpnet-dispatch" /etc/NetworkManager/dispatcher.d/90-corpnet
+chown root:root /etc/NetworkManager/dispatcher.d/90-corpnet
+chmod 0755 /etc/NetworkManager/dispatcher.d/90-corpnet
+install -D -m 0644 "$HERE/corpnet.service" /etc/systemd/system/corpnet.service
+install -D -m 0644 "$HERE/corpnet.timer" /etc/systemd/system/corpnet.timer
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload
+  systemctl enable --now corpnet.timer
+fi
 
 # Fedora uses SELinux. Give the helper and the GUI a normal binary label.
 if command -v restorecon >/dev/null 2>&1; then
@@ -51,4 +64,4 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q || true
 fi
 
-echo "installed: corpnet-gui, corpnet-helper, /etc/corpnet/corpnet.conf"
+echo "installed: corpnet-gui, corpnet-helper, dispatcher hook, corpnet.timer, /etc/corpnet/corpnet.conf"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Keep the company network routes on the VPN table
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=60
+
+[Install]
+WantedBy=timers.target

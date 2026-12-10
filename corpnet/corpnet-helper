@@ -5,12 +5,14 @@
 # policy-routing table. That catches company traffic too. This helper adds explicit
 # routes for the company subnets into the VPN table, so those subnets go out the LAN.
 #
-# Usage: corpnet-helper on|off|status|test
-# Exit: 0 ok, 1 error, 2 no VPN tunnel found, 3 needs root
+# Usage: corpnet-helper on|off|status|test|reapply
+# Exit: 0 ok, 1 error, 2 no VPN tunnel found, 3 needs root, 4 wanted but no tunnel
 
 set -u
 
 CONF="${CORPNET_CONF:-/etc/corpnet/corpnet.conf}"
+STATE_DIR="${CORPNET_STATE:-/var/lib/corpnet}"
+FLAG="$STATE_DIR/enabled"
 # shellcheck disable=SC1090
 [[ -r "$CONF" ]] && . "$CONF"
 ROUTES="${ROUTES:-172.16.0.0/12 192.168.0.0/16}"
@@ -158,10 +160,34 @@ on | off)
     echo "error=this action needs administrator rights" >&2
     exit 3
   fi
-  if [ "$1" = on ]; then do_on; else do_off; fi
-  rc=$?
+  if [ "$1" = on ]; then
+    do_on
+    rc=$?
+    # Remember the wish, so a VPN reconnect can re-apply the routes.
+    if [ $rc -eq 0 ]; then
+      mkdir -p "$STATE_DIR" && : >"$FLAG"
+    fi
+  else
+    do_off
+    rc=$?
+    rm -f "$FLAG"
+  fi
   [ $rc -eq 0 ] && do_status
   exit $rc
+  ;;
+reapply)
+  # Used by the NetworkManager hook and the timer. Quiet and safe to call often.
+  if [ "$(id -u)" -ne 0 ]; then
+    exit 3
+  fi
+  [ -f "$FLAG" ] || exit 0
+  do_on >/dev/null 2>&1
+  rc=$?
+  case $rc in
+  0) exit 0 ;;
+  2) exit 4 ;;
+  *) exit 1 ;;
+  esac
   ;;
 status)
   do_status
@@ -170,7 +196,7 @@ test)
   do_test
   ;;
 *)
-  echo "usage: corpnet-helper on|off|status|test" >&2
+  echo "usage: corpnet-helper on|off|status|test|reapply" >&2
   exit 1
   ;;
 esac

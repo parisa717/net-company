@@ -1,0 +1,7 @@
+[Unit]
+Description=Put the company network routes back on the VPN table
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/corpnet-helper reapply
