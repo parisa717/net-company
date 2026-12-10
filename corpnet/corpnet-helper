@@ -346,8 +346,8 @@ reapply)
   do_on >/dev/null 2>&1
   rc=$?
   case $rc in
-  0) exit 0 ;;
-  2) exit 4 ;;
+  # No tunnel: there is nothing to apply, and the timer must not look failed.
+  0 | 2) exit 0 ;;
   *) exit 1 ;;
   esac
   ;;
