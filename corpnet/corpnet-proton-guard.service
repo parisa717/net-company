@@ -1,0 +1,8 @@
+[Unit]
+Description=Bring ProtonVPN back up when the tunnel drops
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/corpnet-proton check
+TimeoutStartSec=120

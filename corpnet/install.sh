@@ -34,6 +34,7 @@ fi
 
 install -D -m 0755 "$HERE/corpnet-helper" /usr/local/libexec/corpnet-helper
 install -D -m 0755 "$HERE/corpnet.py" /usr/local/bin/corpnet-gui
+install -D -m 0755 "$HERE/corpnet-proton" /usr/local/bin/corpnet-proton
 install -d -m 0755 /etc/corpnet
 install -d -m 0755 /var/lib/corpnet
 if [ -f /etc/corpnet/corpnet.conf ]; then
@@ -50,18 +51,23 @@ chown root:root /etc/NetworkManager/dispatcher.d/90-corpnet
 chmod 0755 /etc/NetworkManager/dispatcher.d/90-corpnet
 install -D -m 0644 "$HERE/corpnet.service" /etc/systemd/system/corpnet.service
 install -D -m 0644 "$HERE/corpnet.timer" /etc/systemd/system/corpnet.timer
+install -D -m 0644 "$HERE/corpnet-proton-guard.service" /etc/systemd/system/corpnet-proton-guard.service
+install -D -m 0644 "$HERE/corpnet-proton-guard.timer" /etc/systemd/system/corpnet-proton-guard.timer
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   systemctl enable --now corpnet.timer
+  systemctl enable --now corpnet-proton-guard.timer
 fi
 
 # Fedora uses SELinux. Give the helper and the GUI a normal binary label.
 if command -v restorecon >/dev/null 2>&1; then
-  restorecon /usr/local/libexec/corpnet-helper /usr/local/bin/corpnet-gui 2>/dev/null || true
+  restorecon /usr/local/libexec/corpnet-helper /usr/local/bin/corpnet-gui \
+    /usr/local/bin/corpnet-proton 2>/dev/null || true
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q || true
 fi
 
-echo "installed: corpnet-gui, corpnet-helper, dispatcher hook, corpnet.timer, /etc/corpnet/corpnet.conf"
+echo "installed: corpnet-gui, corpnet-helper, corpnet-proton, dispatcher hook,"
+echo "           corpnet.timer, corpnet-proton-guard.timer, /etc/corpnet/corpnet.conf"

@@ -104,10 +104,13 @@ The installer keeps your `/etc/corpnet/corpnet.conf`.
 ## Uninstall
 
 ```bash
-sudo systemctl disable --now corpnet.timer
+sudo systemctl disable --now corpnet.timer corpnet-proton-guard.timer
 sudo rm -f /etc/systemd/system/corpnet.timer /etc/systemd/system/corpnet.service
+sudo rm -f /etc/systemd/system/corpnet-proton-guard.timer
+sudo rm -f /etc/systemd/system/corpnet-proton-guard.service
 sudo rm -f /etc/NetworkManager/dispatcher.d/90-corpnet
 sudo rm -f /usr/local/bin/corpnet-gui /usr/local/libexec/corpnet-helper
+sudo rm -f /usr/local/bin/corpnet-proton
 sudo rm -f /usr/share/applications/corpnet.desktop
 sudo rm -rf /etc/corpnet /var/lib/corpnet
 sudo systemctl daemon-reload
@@ -180,6 +183,62 @@ tables=245447468:proton0
 routes=172.16.0.0/12 192.168.0.0/16
 missing=
 ```
+
+## Remote control
+
+`corpnet-proton` starts and stops ProtonVPN from a remote shell. The ProtonVPN
+app makes a NetworkManager connection, and the script finds it by name.
+
+```bash
+ssh you@192.168.128.81
+corpnet-proton status
+sudo corpnet-proton on
+sudo corpnet-proton off
+sudo corpnet-proton restart
+```
+
+`on` starts the connection, waits up to 25 seconds for the tunnel device, turns
+the guard on, and puts the company routes back. `off` stops the connection and
+turns the guard off. `save` keeps a copy of the running profile at once.
+
+The ProtonVPN app deletes its NetworkManager profile when the tunnel goes down.
+So the script copies the profile to `/etc/corpnet/proton-profile.nmconnection`
+while the tunnel is up, and `on` puts that copy back with a new uuid. If no copy
+exists yet, connect once in the ProtonVPN app on the machine, then run:
+
+```bash
+sudo corpnet-proton save
+sudo corpnet-proton guard on
+```
+
+The guard is a systemd timer that runs every 30 seconds. When the guard is on and
+the tunnel is down, it starts the connection again. A drop does not leave the
+machine without the VPN while you work from another computer. `off` clears the
+guard, so the timer does not start the tunnel again.
+
+`status` prints one `key=value` per line:
+
+```
+proton=on
+conn=ProtonVPN NL-FREE#242
+dev=proton0
+guard=on
+killswitch=on
+lan=192.168.128.81
+ssh=listening (port 22)
+corpnet.state=on
+corpnet.proxy=off
+```
+
+`profile=` shows `saved` or `missing`.
+
+Notes for SSH:
+
+- From the company network, SSH works with ProtonVPN on or off.
+- From the internet, replies can leave through the VPN tunnel. Use the company
+  address, or turn ProtonVPN off.
+- If the ProtonVPN killswitch stays on while the tunnel is down, outside traffic
+  can stop. `status` shows `killswitch=`.
 
 ## Automatic re-apply
 

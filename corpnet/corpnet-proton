@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# corpnet-proton - start and stop ProtonVPN from a remote shell.
+#
+# The ProtonVPN app makes a NetworkManager connection. When that connection goes
+# down the app deletes it, so this script keeps a copy of the profile in
+# /etc/corpnet/proton-profile.nmconnection and puts it back when needed.
+#
+# Usage:
+#   corpnet-proton status            show ProtonVPN, profile, guard, SSH, routes
+#   sudo corpnet-proton on|off       start or stop ProtonVPN
+#   sudo corpnet-proton restart      stop, then start
+#   sudo corpnet-proton save         keep a copy of the running profile now
+#   sudo corpnet-proton guard on|off turn the guard on or off
+#   corpnet-proton check             used by corpnet-proton-guard.timer
+#
+# Exit: 0 ok, 1 error, 2 no ProtonVPN connection found, 3 needs root
+
+set -u
+
+CONF="${CORPNET_CONF:-/etc/corpnet/corpnet.conf}"
+STATE_DIR="${CORPNET_STATE:-/var/lib/corpnet}"
+GUARD="$STATE_DIR/proton-guard"
+HELPER="${CORPNET_HELPER:-/usr/local/libexec/corpnet-helper}"
+WAIT="${CORPNET_WAIT:-25}"
+PROFILE_DIR="${CORPNET_NM_DIR:-/etc/NetworkManager/system-connections}"
+PROFILE_COPY="${CORPNET_PROTON_PROFILE:-/etc/corpnet/proton-profile.nmconnection}"
+CLONE_NAME="corpnet-proton"
+# shellcheck disable=SC1090
+[[ -r "$CONF" ]] && . "$CONF"
+PROTON_CONN="${PROTON_CONN:-}"
+
+need_root() {
+  [ "$(id -u)" -eq 0 ] && return 0
+  echo "error=this action needs root. Run: sudo corpnet-proton $1" >&2
+  exit 3
+}
+
+# Name of the ProtonVPN connection in NetworkManager.
+find_conn() {
+  if [ -n "$PROTON_CONN" ]; then
+    printf '%s\n' "$PROTON_CONN"
+    return 0
+  fi
+  nmcli -t -f NAME,TYPE connection show 2>/dev/null |
+    awk -F: 'tolower($1) ~ /proton/ {print $1; exit}'
+}
+
+# Device of a connection that is active now. Empty when it is down.
+conn_dev() {
+  nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null |
+    awk -F: -v c="$1" '$1==c {print $2; exit}'
+}
+
+is_up() {
+  local dev
+  dev=$(conn_dev "$1")
+  [ -n "$dev" ] && [ "$dev" != "--" ] && ip link show "$dev" >/dev/null 2>&1
+}
+
+wait_up() {
+  local i=0
+  while [ "$i" -lt "$WAIT" ]; do
+    is_up "$1" && return 0
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+reapply() {
+  [ -x "$HELPER" ] && "$HELPER" reapply >/dev/null 2>&1
+  return 0
+}
+
+set_guard() {
+  case "$1" in
+  on)
+    mkdir -p "$STATE_DIR"
+    : >"$GUARD"
+    chmod 0644 "$GUARD"
+    ;;
+  off) rm -f "$GUARD" ;;
+  esac
+}
+
+# Copy the profile of the running connection. The app deletes its own file on
+# disconnect, so this copy is the only way back without the GUI.
+save_profile() {
+  local conn uuid f
+  conn=$(find_conn)
+  [ -n "$conn" ] || return 1
+  uuid=$(nmcli -g connection.uuid connection show "$conn" 2>/dev/null)
+  [ -n "$uuid" ] || return 1
+  mkdir -p "$(dirname "$PROFILE_COPY")"
+  for f in "$PROFILE_DIR"/*; do
+    [ -f "$f" ] || continue
+    if grep -qx "uuid=$uuid" "$f" 2>/dev/null; then
+      install -m 0600 "$f" "$PROFILE_COPY" && return 0
+    fi
+  done
+  return 1
+}
+
+# Install the saved copy with a new uuid and our own name, then reload.
+restore_profile() {
+  local dest="$PROFILE_DIR/$CLONE_NAME.nmconnection" u
+  [ -f "$PROFILE_COPY" ] || return 1
+  u=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) || return 1
+  mkdir -p "$PROFILE_DIR"
+  sed -e "s/^id=.*/id=$CLONE_NAME/" -e "s/^uuid=.*/uuid=$u/" "$PROFILE_COPY" >"$dest" || return 1
+  chown root:root "$dest"
+  chmod 0600 "$dest"
+  nmcli connection reload >/dev/null 2>&1
+  return 0
+}
+
+bring_up() {
+  local conn
+  conn=$(find_conn)
+  if [ -z "$conn" ]; then
+    if restore_profile; then
+      conn=$(find_conn)
+    fi
+  fi
+  if [ -z "$conn" ]; then
+    echo "error=no ProtonVPN connection and no saved profile" >&2
+    echo "hint=connect once in the ProtonVPN app, then run: sudo corpnet-proton save" >&2
+    return 2
+  fi
+  if is_up "$conn"; then
+    save_profile
+    set_guard on
+    reapply
+    echo "proton=on conn=$conn dev=$(conn_dev "$conn")"
+    return 0
+  fi
+  echo "starting $conn"
+  nmcli connection up id "$conn" >/dev/null 2>&1
+  if ! wait_up "$conn"; then
+    echo "error=$conn did not come up in ${WAIT}s" >&2
+    return 1
+  fi
+  save_profile
+  set_guard on
+  reapply
+  echo "proton=on conn=$conn dev=$(conn_dev "$conn")"
+}
+
+bring_down() {
+  local conn
+  conn=$(find_conn)
+  if [ -z "$conn" ]; then
+    echo "proton=already off"
+    return 0
+  fi
+  if ! is_up "$conn"; then
+    set_guard off
+    echo "proton=already off conn=$conn"
+    return 0
+  fi
+  # Keep the profile first: the app removes its file when the tunnel goes down.
+  save_profile || echo "warn=could not save the profile" >&2
+  set_guard off
+  nmcli connection down id "$conn" >/dev/null 2>&1
+  echo "proton=off conn=$conn"
+}
+
+do_status() {
+  local conn dev ks=off up=no saved=missing
+  conn=$(find_conn)
+  dev=""
+  if [ -n "$conn" ]; then
+    dev=$(conn_dev "$conn")
+  fi
+  if [ -z "$conn" ]; then
+    echo "proton=none"
+  elif [ -n "$dev" ] && [ "$dev" != "--" ]; then
+    echo "proton=on"
+    echo "conn=$conn"
+    echo "dev=$dev"
+  else
+    echo "proton=off"
+    echo "conn=$conn"
+  fi
+
+  [ -f "$PROFILE_COPY" ] && saved=saved
+  echo "profile=$saved"
+  [ -f "$GUARD" ] && echo "guard=on" || echo "guard=off"
+
+  if nmcli -t -f NAME connection show --active 2>/dev/null | grep -q '^pvpn-killswitch'; then
+    ks=on
+  fi
+  if [ -n "$dev" ] && [ "$dev" != "--" ]; then
+    up=yes
+  fi
+  echo "killswitch=$ks"
+  if [ "$ks" = on ] && [ "$up" = no ]; then
+    echo "warn=killswitch is on while the tunnel is down; outside traffic may stop"
+  fi
+
+  echo "lan=$(hostname -I 2>/dev/null | awk '{print $1}')"
+  if ss -tln 2>/dev/null | grep -qE '[:.]22[[:space:]]'; then
+    echo "ssh=listening (port 22)"
+  else
+    echo "ssh=not listening"
+  fi
+
+  if [ -x "$HELPER" ]; then
+    "$HELPER" status 2>/dev/null | sed 's/^/corpnet./'
+  fi
+}
+
+do_check() {
+  local conn
+  [ -f "$GUARD" ] || exit 0
+  conn=$(find_conn)
+  if [ -z "$conn" ]; then
+    restore_profile || exit 0
+    conn=$(find_conn)
+    [ -n "$conn" ] || exit 0
+  fi
+  if ! is_up "$conn"; then
+    nmcli connection up id "$conn" >/dev/null 2>&1
+    wait_up "$conn" || exit 1
+  else
+    save_profile
+  fi
+  reapply
+  exit 0
+}
+
+case "${1:-status}" in
+status)
+  do_status
+  ;;
+check)
+  [ "$(id -u)" -eq 0 ] || exit 3
+  do_check
+  ;;
+save)
+  need_root "save"
+  if save_profile; then
+    echo "saved=$PROFILE_COPY"
+  else
+    echo "error=no running ProtonVPN connection to save" >&2
+    exit 2
+  fi
+  ;;
+on | off | restart | toggle)
+  need_root "$1"
+  case "$1" in
+  on)
+    bring_up
+    ;;
+  off)
+    bring_down
+    ;;
+  restart)
+    bring_down || exit $?
+    bring_up || exit $?
+    ;;
+  toggle)
+    conn=$(find_conn)
+    if [ -n "$conn" ] && is_up "$conn"; then
+      bring_down
+    else
+      bring_up
+    fi
+    ;;
+  esac
+  exit $?
+  ;;
+guard)
+  need_root "guard ${2:-}"
+  case "${2:-}" in
+  on | off)
+    set_guard "$2"
+    echo "guard=$2"
+    ;;
+  *)
+    [ -f "$GUARD" ] && echo "guard=on" || echo "guard=off"
+    ;;
+  esac
+  ;;
+*)
+  echo "usage: corpnet-proton status|on|off|restart|toggle|save|guard on|off|check" >&2
+  exit 1
+  ;;
+esac

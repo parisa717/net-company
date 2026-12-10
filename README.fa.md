@@ -86,10 +86,13 @@ sudo bash corpnet/install.sh
 ## حذف
 
 ```bash
-sudo systemctl disable --now corpnet.timer
+sudo systemctl disable --now corpnet.timer corpnet-proton-guard.timer
 sudo rm -f /etc/systemd/system/corpnet.timer /etc/systemd/system/corpnet.service
+sudo rm -f /etc/systemd/system/corpnet-proton-guard.timer
+sudo rm -f /etc/systemd/system/corpnet-proton-guard.service
 sudo rm -f /etc/NetworkManager/dispatcher.d/90-corpnet
 sudo rm -f /usr/local/bin/corpnet-gui /usr/local/libexec/corpnet-helper
+sudo rm -f /usr/local/bin/corpnet-proton
 sudo rm -f /usr/share/applications/corpnet.desktop
 sudo rm -rf /etc/corpnet /var/lib/corpnet
 sudo systemctl daemon-reload
@@ -149,6 +152,60 @@ corpnet-helper status        # وضعیت، بدون رمز
 corpnet-helper test          # یک آدرس را چک کن
 sudo corpnet-helper reapply  # فقط اگر کلید روشن است اعمال کن
 ```
+
+## کنترل از راه دور
+
+با `corpnet-proton` می‌توانی پروتون را از یک ترمینال دور روشن و خاموش کنی. اپ پروتون
+اتصال NetworkManager می‌سازد و اسکریپت آن را با نام پیدا می‌کند.
+
+```bash
+ssh you@192.168.128.81
+corpnet-proton status
+sudo corpnet-proton on
+sudo corpnet-proton off
+sudo corpnet-proton restart
+```
+
+`on` اتصال را بالا می‌آورد، تا ۲۵ ثانیه صبر می‌کند تا تونل بیاید، نگهبان را روشن
+می‌کند و مسیرهای شرکت را برمی‌گرداند. `off` اتصال را قطع می‌کند و نگهبان را خاموش
+می‌کند. `save` همان لحظه یک کپی از پروفایل فعال می‌گیرد.
+
+اپ پروتون وقتی تونل قطع می‌شود پروفایل NetworkManager خودش را پاک می‌کند. برای همین
+اسکریپت تا تونل بالاست یک کپی در `/etc/corpnet/proton-profile.nmconnection` نگه
+می‌دارد و `on` همان کپی را با uuid تازه برمی‌گرداند. اگر کپی نداری، یک بار در اپ
+پروتون روی خود سیستم Connect بزن، بعد این را اجرا کن:
+
+```bash
+sudo corpnet-proton save
+sudo corpnet-proton guard on
+```
+
+نگهبان یک تایمر systemd است و هر ۳۰ ثانیه اجرا می‌شود. اگر نگهبان روشن باشد و تونل
+خاموش شود، تایمر دوباره اتصال را بالا می‌آورد. پس قطع شدن پروتون ماشین را وسط کار
+بی‌وی‌پی‌ان نمی‌گذارد. `off` نگهبان را خاموش می‌کند، پس تایمر دیگر اتصال را برنمی‌گرداند.
+
+`status` هر خط را به شکل `key=value` چاپ می‌کند:
+
+```
+proton=on
+conn=ProtonVPN NL-FREE#242
+dev=proton0
+guard=on
+killswitch=on
+lan=192.168.128.81
+ssh=listening (port 22)
+corpnet.state=on
+```
+
+`profile=` مقدار `saved` یا `missing` می‌دهد.
+
+نکته‌های ssh:
+
+- از شبکه شرکت، ssh با پروتون روشن و خاموش کار می‌کند.
+- از اینترنت، جواب بسته‌ها ممکن است از تونل برود. آدرس شبکه شرکت را استفاده کن یا
+  پروتون را خاموش کن.
+- اگر killswitch پروتون روشن بماند و تونل خاموش باشد، ترافیک بیرون ممکن است قطع شود.
+  `status` مقدار `killswitch=` را نشان می‌دهد.
 
 ## اگر کار نکرد
 
